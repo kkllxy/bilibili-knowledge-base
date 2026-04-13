@@ -1,0 +1,8 @@
+.env
+chroma_db/
+temp_*.m4a
+temp_*.mp3
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
