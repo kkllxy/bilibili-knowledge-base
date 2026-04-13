@@ -31,14 +31,15 @@ def _get_embedding_fn():
     )
 
 
-def _get_collection():
-    """获取或创建 ChromaDB 集合（单例）"""
+def _get_collection(collection_name: str | None = None):
+    """获取或创建 ChromaDB 集合（单例，按 name 缓存）"""
     global _collection
-    if _collection is None:
+    name = collection_name or config.COLLECTION_NAME
+    if _collection is None or _collection.name != name:
         client = _get_client()
         embedding_fn = _get_embedding_fn()
         _collection = client.get_or_create_collection(
-            name=config.COLLECTION_NAME,
+            name=name,
             embedding_function=embedding_fn,
             metadata={"description": "B站UP主讲解知识库"},
         )
@@ -57,13 +58,7 @@ def import_to_chroma(doc_text: str, bv_id: str, collection_name: str | None = No
     if not doc_text or not doc_text.strip():
         raise ValueError("文稿内容为空，无法导入")
 
-    global _collection
-    # 如果指定了不同的集合名，重置缓存
-    if collection_name and collection_name != config.COLLECTION_NAME:
-        config.COLLECTION_NAME = collection_name
-        _collection = None
-
-    collection = _get_collection()
+    collection = _get_collection(collection_name)
 
     # 文档切片（按段落切，保留上下文）
     doc_chunks = _split_document(doc_text)

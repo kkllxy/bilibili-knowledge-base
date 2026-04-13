@@ -23,14 +23,18 @@ def cmd_fetch(args):
     from bilibili_fetcher import get_bilibili_content
 
     content_type, content = get_bilibili_content(args.bv_id)
-    if content_type == "subtitle":
-        print(f"[字幕模式] 内容长度: {len(content)} 字符\n")
-        print(content[:500])
-        if len(content) > 500:
-            print(f"... (共 {len(content)} 字符)")
-    else:
-        size_mb = os.path.getsize(content) / (1024 * 1024)
-        print(f"[音频模式] 文件: {content} ({size_mb:.1f}MB)")
+    try:
+        if content_type == "subtitle":
+            print(f"[字幕模式] 内容长度: {len(content)} 字符\n")
+            print(content[:500])
+            if len(content) > 500:
+                print(f"... (共 {len(content)} 字符)")
+        else:
+            size_mb = os.path.getsize(content) / (1024 * 1024)
+            print(f"[音频模式] 文件: {content} ({size_mb:.1f}MB)")
+    finally:
+        if content_type == "audio" and os.path.exists(content):
+            os.remove(content)
 
 
 def cmd_process(args):
@@ -39,29 +43,29 @@ def cmd_process(args):
     from omni_processor import process_with_omni
 
     content_type, content = get_bilibili_content(args.bv_id)
-    result = process_with_omni(content_type, content)
-    print(result)
-
-    # 清理临时音频文件
-    if content_type == "audio" and os.path.exists(content):
-        os.remove(content)
-        logger.info(f"已清理临时文件: {content}")
+    try:
+        result = process_with_omni(content_type, content)
+        print(result)
+    finally:
+        if content_type == "audio" and os.path.exists(content):
+            os.remove(content)
+            logger.info(f"已清理临时文件: {content}")
 
 
 def cmd_store(args):
-    """获取内容 + 处理 + 导入知识库（不含处理步骤，仅直接导入原始文本）"""
+    """获取内容 + 处理 + 导入知识库"""
     from bilibili_fetcher import get_bilibili_content
     from omni_processor import process_with_omni
     from knowledge_store import import_to_chroma
 
     content_type, content = get_bilibili_content(args.bv_id)
-    structured_doc = process_with_omni(content_type, content)
-    chunk_count = import_to_chroma(structured_doc, args.bv_id)
-    print(f"导入完成: {chunk_count} 个文档片段 (BV号: {args.bv_id})")
-
-    # 清理临时音频文件
-    if content_type == "audio" and os.path.exists(content):
-        os.remove(content)
+    try:
+        structured_doc = process_with_omni(content_type, content)
+        chunk_count = import_to_chroma(structured_doc, args.bv_id)
+        print(f"导入完成: {chunk_count} 个文档片段 (BV号: {args.bv_id})")
+    finally:
+        if content_type == "audio" and os.path.exists(content):
+            os.remove(content)
 
 
 def cmd_run(args):
@@ -72,16 +76,15 @@ def cmd_run(args):
 
     content_type, content = get_bilibili_content(args.bv_id)
     print(f"[1/3] 获取内容完成 (类型: {content_type})")
+    try:
+        structured_doc = process_with_omni(content_type, content)
+        print(f"[2/3] Omni 处理完成 ({len(structured_doc)} 字符)")
 
-    structured_doc = process_with_omni(content_type, content)
-    print(f"[2/3] Omni 处理完成 ({len(structured_doc)} 字符)")
-
-    chunk_count = import_to_chroma(structured_doc, args.bv_id)
-    print(f"[3/3] 知识库导入完成 ({chunk_count} 个片段)")
-
-    # 清理临时音频文件
-    if content_type == "audio" and os.path.exists(content):
-        os.remove(content)
+        chunk_count = import_to_chroma(structured_doc, args.bv_id)
+        print(f"[3/3] 知识库导入完成 ({chunk_count} 个片段)")
+    finally:
+        if content_type == "audio" and os.path.exists(content):
+            os.remove(content)
 
 
 def cmd_batch(args):
@@ -93,6 +96,8 @@ def cmd_batch(args):
     results = {"success": 0, "failed": 0, "errors": []}
 
     for bv_id in args.bv_ids:
+        content_type = None
+        content = None
         try:
             print(f"\n--- 处理: {bv_id} ---")
             content_type, content = get_bilibili_content(bv_id)
@@ -100,15 +105,13 @@ def cmd_batch(args):
             chunk_count = import_to_chroma(structured_doc, bv_id)
             print(f"  成功: {chunk_count} 个片段")
             results["success"] += 1
-
-            # 清理临时文件
-            if content_type == "audio" and os.path.exists(content):
-                os.remove(content)
-
         except Exception as e:
             print(f"  失败: {e}")
             results["failed"] += 1
             results["errors"].append(f"{bv_id}: {e}")
+        finally:
+            if content_type == "audio" and content and os.path.exists(content):
+                os.remove(content)
 
     print(f"\n=== 批量处理完成 ===")
     print(f"成功: {results['success']}, 失败: {results['failed']}")
@@ -208,8 +211,13 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    # 验证配置（query 和 list 不需要 B站凭据）
-    if args.command in ("query", "list"):
+    # 验证配置
+    # list 不需要任何 API key（仅读 ChromaDB 元数据）
+    # query 需要 DashScope key（Embedding 调用）
+    # 其他命令需要全部配置
+    if args.command == "list":
+        pass  # 无需校验
+    elif args.command in ("query",):
         if not config.DASHSCOPE_API_KEY or config.DASHSCOPE_API_KEY == "your-dashscope-api-key":
             print("错误: DASHSCOPE_API_KEY 未配置", file=sys.stderr)
             sys.exit(1)
